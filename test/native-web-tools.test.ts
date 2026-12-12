@@ -22,10 +22,17 @@ import * as zhihu from '../src/index.js';
 import { Config as ConfigSchema } from '../src/index.js';
 import type { Config } from '../src/index.js';
 
-/** 工具注册表在本文件用到的最小面。 */
+/**
+ * 工具注册表在本文件用到的最小面。
+ *
+ * `setRoot` 是可选的：它是宿主 0.3 线才有的根注册表入口（0.2 线的 `get()` 直接读
+ * scope 层，没有这一层）。夹具按它**在不在**决定补不补根注册表 —— 两族承诺下
+ * 同一个文件要能跑在两棵树上，见 {@link mountRootRegistry}。
+ */
 interface ToolsFace {
   register(definition: unknown): () => void;
   get(name: string, scope?: ScopeKey): unknown;
+  setRoot?(registry: unknown): unknown;
 }
 
 /** 读工具注册表：测试体不是插件，用 `ctx.get` 绕过 inject 要求（读操作都显式带 scope）。 */
@@ -33,11 +40,87 @@ function toolsOf(ctx: Context): ToolsFace {
   return ctx.get('tools') as ToolsFace;
 }
 
-/** DSH 官方的装配方式：提示词服务 + 工具注册表。 */
+/**
+ * 给 `dsh-system-prompt` 补上它声明的 `sessionProjections` 依赖。
+ *
+ * 宿主 0.3.0 起 `SystemPrompt` 声明 `static inject = ["sessionProjections"]`，
+ * 真实 profile 里这条依赖由 `dsh-base` 的 `session-projection` 行提供
+ * （`@deepseek-ai/dsh-session-projection`，其 `constructor` 里 `super(ctx, "sessionProjections")`）。
+ * 本仓 devDeps 里**没有**那个包 —— 它的上游是 `dsh-session-data` + `dsh-session` 一整套，
+ * 加进来是多一条依赖边，与「按真实 profile 补齐缺的服务」不成比例。
+ *
+ * 所以这里只给**SystemPrompt 初始化真正用到的那一面**：`Service.init` 里调
+ * `this.ctx.sessionProjections.register(definition)` 并用返回句柄的 `stateOf(session)` 读装配状态。
+ * 本文件从不装配系统提示词（不调 `assemble()`），所以句柄折叠什么并不重要；
+ * **重要的是 `register()` 必须存在且是 await 得通的** —— 缺了它 SystemPrompt 停在 pending，
+ * `dsh-tools` 的 `inject: ["systemPrompt"]` 跟着不满足，`ctx.get('tools')` 就是 undefined。
+ */
+function provideSessionProjections(ctx: Context): void {
+  ctx.provide('sessionProjections', {
+    async register() {
+      return { stateOf: () => undefined, readerFor: () => undefined, dispose: async () => {} };
+    },
+  });
+}
+
+/**
+ * 装一个根工具注册表 —— 与 `@deepseek-ai/dsh-tool-registry-native` 的 `apply` 逐字同形：
+ * 那个包的全部内容就是 `ctx.tools.setRoot(new NativeToolRegistry())`（`inject: ['tools']`）。
+ *
+ * 为什么夹具里必须有它：宿主 0.3 线起 `tools.get(name, scope)` 走 `selectBaseRoot()`，
+ * 该 scope 链上一个 `setRoot()` 都没有就抛 `ToolRegistryUnavailableError`
+ * （"Load a native or PTC tool registry…"）。真实 profile 里有 `tool-registry-native` 这一行，
+ * 夹具不装就等于测一个不存在的装配。**产品的运行路径不需要它**：`restrict()` 只读 scope layers、
+ * 不经过 `selectBaseRoot` —— 夹具装它是为了让**测试的读取**（`get()`）与真实装配一致。
+ *
+ * 两族都跑得起来：0.2 线的注册表**没有** `setRoot()`、`dsh-tools/pipeline` 也不导出
+ * `NativeToolRegistry`，所以这里按「有没有 `setRoot`」分支，并且用**动态 import + 属性取**
+ * 拿那个类 —— 静态具名 import 在 0.2 线的模块面上会直接抛 SyntaxError（导出不存在）。
+ */
+async function mountRootRegistry(ctx: Context): Promise<void> {
+  const tools = toolsOf(ctx);
+  if (typeof tools.setRoot !== 'function') return;
+
+  // 只取类值：0.2 线的 pipeline 没有这个导出，属性访问得到 undefined（不会抛）。
+  const pipeline = (await import('@deepseek-ai/dsh-tools/pipeline')) as unknown as {
+    NativeToolRegistry?: new () => unknown;
+  };
+  const registry = pipeline.NativeToolRegistry;
+  if (registry === undefined) {
+    throw new Error(
+      'fixture: dsh-tools 有 setRoot() 但 pipeline 不导出 NativeToolRegistry —— 装配假设变了',
+    );
+  }
+
+  await ctx.plugin({
+    name: 'fixture-tool-registry-native',
+    inject: ['tools'],
+    apply(rootCtx: Context) {
+      // 与 `@deepseek-ai/dsh-tool-registry-native` 的 apply 同形：一行 setRoot。
+      (rootCtx.tools as unknown as Required<Pick<ToolsFace, 'setRoot'>>).setRoot(new registry());
+    },
+  });
+}
+
+/**
+ * 按真实 profile 的装配搭一个运行时：提示词服务（+ 它要的 `sessionProjections`）、
+ * 工具注册表、根注册表。
+ *
+ * 末尾那条自检是刻意的：0.3 线的 inject 链是 `sessionProjections → systemPrompt → tools`，
+ * 任何一环没接上，本文件所有断言都会以「`undefined` 上读 `get`」这种看不出原因的形状报红。
+ * 在夹具里先说清「谁没就绪」，比让 5 条测试各自 TypeError 好。
+ */
 async function makeRuntime(): Promise<Context> {
   const ctx = new Context();
+  provideSessionProjections(ctx);
   await ctx.plugin(SystemPrompt);
   await ctx.plugin(ToolRuntime);
+  await mountRootRegistry(ctx);
+  if (ctx.get('tools') === undefined) {
+    throw new Error(
+      'fixture: ctx.get("tools") 未就绪 —— 检查 sessionProjections / systemPrompt 的 inject 链（宿主 0.3 线新增）是否补齐',
+    );
+  }
   return ctx;
 }
 
