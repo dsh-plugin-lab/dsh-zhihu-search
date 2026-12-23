@@ -3,10 +3,10 @@
  * 进它的详情页**，配置卡片就内联在描述与「包含的组件」之间 —— 没有多一次 Configure。
  *
  * 挂载点是插件管理页声明的 `plugins.bundle.config` 槽，key 是**包名**。
- * 这个槽**只渲染 `view: 'page'`，且座位里没有任何 `form`**（DSH `slot-contract.ts:12-16`
- * 「Bundle configuration renders only `page`」；`PluginManagerPage.tsx:579` 只递 `view` 与
- * `entryKey`）—— 表单因此由卡片自己向 `ctx.configForms.get(<loader entry id>)` 取，
- * 这也是该槽唯一的官方取表单路径。
+ * 这个槽**只渲染 `view: 'page'`，且座位里没有任何 `form`**（DSH `slot-contract.ts`
+ * 「Bundle configuration renders only `page`」；`PluginManagerPage.tsx` 的 `renderSlot(`
+ * 只递 `view` 与 `entryKey`）—— 表单因此由卡片自己向 `ctx.configForms.get(<loader entry id>)` 取，
+ * 这也是该槽唯一的官方取表单路径。（宿主行号会漂，不抄；以当前检出为准。）
  *
  * 于是有两个**今天同串、却不是一回事**的 id：
  * - 槽 key = [package.json](../../package.json) 的 `name`（包名）；
@@ -100,7 +100,7 @@ export const inject = ['slots', 'remote', 'remote.credentials', 'locale'];
 /**
  * 槽 key：bundle 的**包名** = [package.json](../../package.json) 的 `name`。
  *
- * 插件页按包名寻址一个 bundle 的配置（DSH `PluginManagerPage.tsx:1298` 的
+ * 插件页按包名寻址一个 bundle 的配置（DSH `PluginManagerPage.tsx` 里的
  * `ledger.bundles.has(openPkg.name)`），写错的表现是整块配置不出现、页面也不报错。
  * **真源是 package.json 的 name**；本处手写一份字面量是因为浏览器半体不 import
  * package.json，由 [test/settings-seam.test.ts](../../test/settings-seam.test.ts)
@@ -112,7 +112,7 @@ const BUNDLE_NAME = 'dsh-zhihu-search';
  * loader entry id = [cordis.patch.yml](../../cordis.patch.yml) 那条 insert 的 `id`。
  *
  * 它是 `ctx.configForms.get()` 的实参：该服务按**设置命名空间**取表单，而命名空间就是
- * Host 插件条目的 id（DSH `ui-settings/src/client/config-form.ts:293,297` 的
+ * Host 插件条目的 id（DSH `ui-settings/src/client/config-form.ts` 的
  * `get(entryId)` → `{ namespace: entryId }`）。
  *
  * ⚠️ **与 {@link BUNDLE_NAME} 今天同串，但是两个不同的东西**：改 patch 的 `id` 时槽 key

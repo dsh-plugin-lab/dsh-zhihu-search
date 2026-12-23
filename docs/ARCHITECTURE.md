@@ -178,7 +178,7 @@ DSH 的凭据契约只有一句：**设置存引用，provider 存值**。本插
 
 「隐藏原生网页搜索」开关用 `tools.restrict()` 把 DSH 的 `web_search` / `web_fetch` 从**该 agent 的可见集**里摘掉 —— 不是执行期拦截，被 deny 的工具与不存在无法区分。
 
-**这两个工具不在全局层**：web profile 关掉了 base bundle 的全局 `tool-web` 行（DSH `bundle/web-app/cordis.patch.yml:470`），改由 **agent preset 的 standing scope** 注册，agent 的 scope 再挂到那一层下面（`preset/agent-presets/src/index.ts:3-12`）。「它们存在吗」只能站在某个 agent 的 scope 链上问。
+**这两个工具不在全局层**：web profile 关掉了 base bundle 的全局 `tool-web` 行（DSH `bundle/web-app/cordis.patch.yml` 里那条 `tool-web` 行；行号会漂，以当前检出为准），改由 **agent preset 的 standing scope** 注册（宿主 preset 相关包随版本演进，路径以当前检出为准），agent 的 scope 再挂到那一层下面。「它们存在吗」只能站在某个 agent 的 scope 链上问。
 
 - restriction 必须装在 **agent 的 scoped ctx** 上：全局范围会被 DSH 直接拒绝（那会遮蔽每个 agent）。
 - 取注册表要**免 inject 的 `agent.ctx.get('tools')`**，不能用属性访问 —— 后者要求 agent scope 自己声明过 `tools` 依赖（不由本插件决定），实测抛 `cannot get property "tools" without inject`。

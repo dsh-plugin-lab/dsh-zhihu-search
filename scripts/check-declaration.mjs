@@ -48,13 +48,22 @@ export const TRACKED_LINE = 'next';
  * 为什么不是只判一条：只判其中一条等于「声明了却没验」—— 别的族烂掉也没有任何判据会红，
  * 那正是姊妹仓 2026-10-19 修掉的「假绿」同类问题。
  *
- * **2026-11-13 收成单族**：宿主 0.2.2 rc 线删了本仓依赖的符号，声明面随之从四族并集收窄到
- * 只承诺 `next` 指向的那一族。这里跟着收窄 —— 改族要同批改三处：`package.json` 的
+ * **2026-11-13 收成单族**，2026-12-13 又扩成两族（旧族 + 新 RC 族），2026-12-23 再加新族：
+ * 声明面成了三族并集。这里跟着同步 —— 改族要同批改三处：`package.json` 的
  * `engines.dsh`、本文件的 `TRACKED_LINES`、`.github/workflows/compat.yml` 的矩阵。
+ *
+ * 承诺的每一族都要判：dist-tag 只挑它当下指向的版本（会漂），按**版本前缀**定位的族
+ * 取该前缀下最高的已发布版本（`kind: 'prefix'`），两者一起盯住整个声明面。
  *
  * @type {{ line: string, kind: 'tag' | 'prefix' }[]}
  */
-export const TRACKED_LINES = [{ line: 'next', kind: 'tag' }];
+export const TRACKED_LINES = [
+  { line: 'next', kind: 'tag' },
+  { line: 'alpha', kind: 'tag' },
+  { line: '0.2.2', kind: 'prefix' },
+  { line: '0.3.0', kind: 'prefix' },
+  { line: '0.4.0', kind: 'prefix' },
+];
 
 /** 声明面里的宿主本体：`engines.dsh` 描述的就是它。 */
 const HOST_PACKAGE = '@deepseek-ai/dsh';

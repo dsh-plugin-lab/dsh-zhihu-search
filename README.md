@@ -116,7 +116,7 @@
 npm install -g @deepseek-ai/dsh@next    # 本插件承诺支持的线
 ```
 
-兼容性不是推断出来的：每周由 [compat.yml](.github/workflows/compat.yml) 对 `next`（承诺线）与 `alpha`（**已低于我们声明的下限，只作记录**）两条线换包实跑一遍现有测试。当前结论与红了怎么办见 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。
+兼容性不是推断出来的：每周由 [compat.yml](.github/workflows/compat.yml) 按声明面承诺的每一族换包实跑一遍现有测试（测试矩阵即真源，本文件不抄版本号）。当前结论与红了怎么办见 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。
 
 ### 从 npm 安装
 

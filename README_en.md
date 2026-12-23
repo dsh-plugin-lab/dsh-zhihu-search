@@ -116,7 +116,7 @@ Install the Host from an **explicit dist-tag**: `latest` is not trustworthy acro
 npm install -g @deepseek-ai/dsh@next    # the line this plugin commits to
 ```
 
-Compatibility is measured, not inferred: [compat.yml](.github/workflows/compat.yml) swaps the DSH packages onto the `next` line (the committed one) and the `alpha` line (now **below our declared floor**, kept as a record only) every week, and runs the existing suite. Current results and what to do when a line breaks: [docs/PUBLISHING.md](docs/PUBLISHING.md).
+Compatibility is measured, not inferred: [compat.yml](.github/workflows/compat.yml) swaps the DSH packages onto every family the declared surface commits to and runs the existing suite every week (the test matrix is the source of truth; this document does not copy version numbers). Current results and what to do when a line breaks: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 ### From npm
 

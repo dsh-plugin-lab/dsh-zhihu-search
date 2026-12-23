@@ -91,7 +91,22 @@ describe('红线 1：@deepseek-ai/* 绝不进入 dependencies', () => {
     const devs = packageJson.devDependencies ?? {};
     for (const [name, range] of Object.entries(peers)) {
       if (!name.startsWith('@deepseek-ai/')) continue;
-      expect(devs[name]).toBe(range);
+      if (name.startsWith('@deepseek-ai/dsh-')) {
+        // 宿主门那一族继续逐字相同：dev 装的就是声明面承诺的整条并集。
+        expect(devs[name]).toBe(range);
+        continue;
+      }
+      // 有意的例外（非 dsh- 的官方基础包，如 cordis / schemastery）：
+      // peer 是跨宿主线的兼容承诺（并集）；dev 是本仓验证的那条线（最新族）。
+      // pnpm 对并集总选稳定版，写并集就装不到 0.4 所需的 alpha 线。
+      const branches = range
+        .split('||')
+        .map((branch) => branch.trim())
+        .filter((branch) => branch !== '');
+      expect(branches.length, `${name} 的 peer 应是并集（跨宿主线的兼容承诺）`).toBeGreaterThan(1);
+      expect(devs[name], `${name} 的 dev 应等于 peer 并集的最后一族`).toBe(
+        branches[branches.length - 1],
+      );
     }
   });
 });
@@ -111,8 +126,11 @@ describe('红线 1：@deepseek-ai/* 绝不进入 dependencies', () => {
  * 诚实」那条理由 —— 收窄的代价却是老宿主上的使用者**装不上新版**。于是保留旧族、把新族加进来：
  * `^0.2.2-rc.3 || ^0.3.0-rc.1`（宿主门两族都覆盖，`0.3.0` / `0.3.1` 通过、`0.4.0-rc.1` 拒）。
  * **这不是「单一下限」**：两族各有自己的下限与上界，逐字相同的是**整条并集字面量**本身。
+ *
+ * 2026-12-23 再加新族：宿主推出新族而本仓仍然**源码零改动**（类型面/全套测试在新族上实跑通过），
+ * 按「不破坏 → 保留旧族 + 加新族」的口径，声明面成为三族并集；逐字相同与族清单的判据不变。
  */
-const PROMISED_FAMILIES = ['^0.2.2-rc.3', '^0.3.0-rc.1'] as const;
+const PROMISED_FAMILIES = ['^0.2.2-rc.3', '^0.3.0-rc.1', '^0.4.0-alpha.1'] as const;
 
 describe('声明面自洽：全部 dsh 声明与 engines.dsh 逐字相同，且承诺的族与 PROMISED_FAMILIES 一致', () => {
   // 这条是**跨仓规则 7**（见根目录 AGENTS.md 的逐条裁定）。此前它写的是「下限不得低于」，

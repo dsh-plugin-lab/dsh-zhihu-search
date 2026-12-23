@@ -3,36 +3,32 @@
 # 与 contract.yml 同构、分工不同：那边盯知乎开放平台的行为指纹，这边盯 DSH 的 API 面。
 # 两边都是会悄悄漂移的上游，一边红了不代表另一边有事，所以两条线各自独立、时间错开。
 #
-# ## 为什么用 dist-tag 而不是版本矩阵
+# ## 声明面是若干个族（`||`）的并集，tag 与「族」不是一回事
 #
-# DSH 至今没有正式版，版本号本身不构成承诺，tag 才是。三个 tag 的语义**各不相同**
-# （@deepseek-ai/dsh-* 全家族一致）：
+# 声明面（`engines.dsh` 与全部 `@deepseek-ai/dsh-*` 声明）是若干族用 `||` 枚举出来的并集，
+# 形状见 package.json。哪些族、各自落在哪条线上，看 package.json 与
+# `scripts/check-declaration.mjs` 的 `TRACKED_LINES`（真源），本文不抄版本号。
 #
-#   next   —— **当前承诺线**。声明面（engines.dsh 与全部 27 条
-#             @deepseek-ai/dsh-* 声明）里的 RC 族落在这一条上，形状见 package.json。
-#             使用者按我们给的区间装得到、我们也只把它当必保的一条测。
-#   旧 RC 族 —— 声明面里**承诺的第二族**（有真实使用者停在那里，见 .agents/notes/）。
-#             实测**没有任何 dist-tag 指向它**，所以 compat-swap 用**版本前缀**定位这一族
-#             （前缀值写在下面 record 矩阵里，那是机器消费的输入，不是散文）。
-#             跑在 record 矩阵里（只记录不阻断），但它红要当回事 —— 那是对外承诺坏了。
-#   alpha  —— 宿主早已停发的旧线，**不在**本仓声明面里（换到它上面等于装到我们不承诺的宿主）。
-#             换包 + 跑全套；红了**只记录**（见下面 record job）。
-#   latest —— **不可用**：多数 @deepseek-ai/dsh-* 包上它指向很早的版本，@deepseek-ai/dsh 自己
-#             那条也未必落在本插件的声明里（具体值现查 npm view @deepseek-ai/dsh dist-tags）。
-#             按默认方式装宿主会装到过期版本。
+#   next   —— 当前承诺线（README 的「版本兼容」让使用者按它装）。声明面里有它的族。
+#   alpha  —— 当前声明面里较新一族的线（具体值现查 `npm view @deepseek-ai/dsh dist-tags`）。
+#             它**在**声明面里，不再是「已停测的旧线」。
+#   旧族   —— 声明面里承诺的旧族（有真实使用者停在那里）：实测没有任何 dist-tag 指向它们，
+#             所以 compat-swap 用**版本前缀**定位这一族（前缀写在下面 record 矩阵里，
+#             那是机器消费的输入，不是散文）。
+#   latest —— **不可用**：多数 `@deepseek-ai/dsh-*` 包上它指向很早的版本，@deepseek-ai/dsh
+#             自己的那条也未必落在声明面里。按默认方式装宿主会装到过期版本。
 #
-# ## 两条线的处理方式不同（2026-09-22 角色对调）
+# ## 哪些线阻断、哪些只记录
 #
-#   next 红了 = 使用者会装到 = **必须修** → 整个 run 红，会发通知（declaration / committed 两个 job）。
-#   alpha 红了 = **记录，不阻断** → job 红、run 绿，不进跟踪 issue。
+#   declaration —— 判声明区间罩不罩得住 `TRACKED_LINES` 的每一条（脚本一处实现），红 = 必须修。
+#   committed   —— 使用者按 `next` 装到的那条线：换包 → 类型面 → 全套测试，红 = 必须修（会通知）。
+#   record      —— 矩阵逐族覆盖声明面的其余腿：落在较新族的那条（alpha）`blocking: true`，
+#                  同样红 = 必须修；旧族（版本前缀）腿 `blocking: false`，只记录，但**它们
+#                  也是承诺的一部分**，红了要当回事。承诺几族就跑几族：加一族时同批加一条腿。
 #
-# 2026-09-24：承诺线回到 next —— 宿主把新线（rc 档）发在 next 上（alpha 停在旧档；具体值现查 npm view @deepseek-ai/dsh dist-tags），本仓推荐的配置界面下限也跟着那条线走。
-# 2026-09-22 曾对调过一次（next 承诺 → alpha 承诺，当时理由是接缝只在 alpha 上）；方向怎么走，判据始终是
-# 「声明面与推荐线落在哪」，而一条**长期必红**的周更任务会让「红 = 出事」的信号失效 —— 噪音掩盖真问题，比少一条巡逻更糟。
-#
-# 声明面（declaration）是这两条之外的一件事：它不跑任何代码，只问「我们声明的区间还罩不罩得住
-# **README 告诉用户去装的那条线**」。那条线现在就是 next（本仓推荐的配置界面下限也在那里），
-# 所以它**只查 next** —— 查一条我们自己都不再声明的线，红只会变成每周的噪音。
+# 2026-09-24：承诺线回到 next（宿主把 rc 线发在 next 上，本仓推荐的配置界面下限也跟着那条线走）。
+# 方向怎么走，判据始终是「声明面与推荐线落在哪」；一条**长期必红**的周更任务会让「红 = 出事」
+# 的信号失效 —— 噪音掩盖真问题，比少一条巡逻更糟。
 #
 # ## 换线是「整棵树搬家」，两件事必须由脚本自己保证
 #
@@ -43,14 +39,15 @@
 #     会让安装直接失败，而失败之后 node_modules 停在旧版本上，后面每一步都绿。
 #     清锁清树写在 `swap` 里，本地复现与 CI 走同一条路径。
 #
-# ## 声明面是**若干个族**的并集，换版只动其中一族
+# ## 为什么换一族要加一个矩阵腿
 #
 #  npm 的预发布语义：候选带预发布段时，只有区间里**同一个 major.minor.patch** 也带预发布段
-#  才允许匹配。所以要同时承诺两族，单区间罩不住，必须用 `||` 显式枚举。
-#  compat-swap 的换版语义随之是「**保留旧族、只替换目标族**」（`--drop <前缀>` 显式删族）。
-#
+#  才允许匹配。所以要同时承诺多族，单区间罩不住，必须用 `||` 显式枚举；并集区间对安装器的
+#  含义是「这几族都合法」，它会选匹配集里最高的那族 —— 所以测某一族必须 `--only <前缀>`
+#  把声明面临时收窄成单族（compat-swap 的 `--only`，见脚本头）。
+#  compat-swap 的换版语义是「**保留旧族、只替换目标族**」（`--drop <前缀>` 显式删族）。
 #  这带来一条固有代价（写在决策记录里）：宿主再推一个**新的 major.minor.patch** 的预发布时，
-#  这条并集不会自动罩住它，需要**手动加一族**再换 —— 跟多条预发布线就要付这份手动成本。
+#  这条并集不会自动罩住它，需要**手动加一族**再换。
 #
 # 不挂 push：这条线看的是**上游**动没动，本地提交改不了结论。
 name: Compat
@@ -66,7 +63,7 @@ permissions:
   contents: read
 
 jobs:
-  # 声明面：peer 范围还罩不罩得住**我们告诉用户去装的那条线**（next）。
+  # 声明面：声明的每个族还罩不罩得住对应的目标线（目标清单 = TRACKED_LINES）。
   #
   # 单独成 job 的理由：它只读 package.json 再问 npm，几十秒出结果；而且它的结论
   # 与「代码还能不能跑」是两件事 —— 混在代码 job 里会被后者的红遮住，反过来也一样。
@@ -79,19 +76,12 @@ jobs:
         with:
           node-version-file: .node-version
 
-      # 不装任何东西：判据是「我们声明的区间能覆盖这条线上的版本」。
+      # 不装任何东西：判据是「我们声明的区间能覆盖每条目标线上的版本」。
       #
-      # **只查 next**：根 README 的「版本兼容」告诉使用者，需要配置界面就把宿主升到
-      # package.json 的 engines.dsh 声明的版本 —— 那条线就是 next，而声明面本身也落在那里。
-      # 判据是「声明区间必须罩得住我们告诉用户去装的那条线」。
-      #
-      # 判据只有一处实现（[scripts/check-declaration.mjs] 的 TRACKED_LINE = next）：它同时看
-      # `engines.dsh` 与三个依赖段里每一条 `@deepseek-ai/dsh-*`，而换包脚本那边**不再自带
+      # 判据只有一处实现（[scripts/check-declaration.mjs] 的 TRACKED_LINES，按线名或版本前缀定位）：
+      # 它同时看 `engines.dsh` 与三个依赖段里每一条 `@deepseek-ai/dsh-*`，而换包脚本那边**不再自带
       # 一份同名判定** —— 两份实现判同一件事，迟早会各红各的。
-      #
-      # 曾经两条线都查。2026-09-22 起只查当时的承诺线 alpha；现在承诺线回到 next，而 alpha 那条已低于我们的下限，
-      # 于是**长期必红**，而长期必红会让信号失效。
-      - name: Declaration surface — the line the README points users at (next)
+      - name: Declaration surface — every target line in TRACKED_LINES
         id: declared
         run: node scripts/check-declaration.mjs
 
@@ -101,51 +91,50 @@ jobs:
           {
             echo "## DSH 兼容性 · 声明面"
             echo ""
-            echo "| 线 | check 结果 |"
+            echo "| 判据 | 结果 |"
             echo "| --- | --- |"
-            echo "| next（承诺线 = README 让用户去装配置界面的那条线） | ${{ steps.declared.outcome }} |"
+            echo "| 声明的每个族都罩得住目标线（TRACKED_LINES） | ${{ steps.declared.outcome }} |"
             echo ""
-            echo "判据：声明区间必须能覆盖**我们告诉用户去装的那条线**（见根 README 的「版本兼容」）。"
+            echo "目标线与判据见 scripts/check-declaration.mjs 与 package.json 的 engines.dsh。"
             echo ""
-            echo "红了怎么办：核对上游变更 → 放宽 peer 范围（形状见 package.json）→ 同步两份 README 的「前置」"
-            echo "→ 按 docs/PUBLISHING.md 的 Q1/Q2 定档。范围放宽不改行为，Q1/Q2 全否即 **patch**，"
-            echo "但必须发版（声明在产物里）。"
+            echo "红了怎么办：核对上游变更 → 按 docs/PUBLISHING.md 的「兼容性」一节处理 →"
+            echo "按 docs/PUBLISHING.md 的问题链定档。"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verdict
         if: always()
         run: |
           if [ "${{ steps.declared.outcome }}" != "success" ]; then
-            echo "::error::声明面罩不住 next 线：check=${{ steps.declared.outcome }}。处理链见本次运行的 Summary。"
+            echo "::error::声明面罩不住某些目标线：check=${{ steps.declared.outcome }}。处理链见本次运行的 Summary。"
             exit 1
           fi
 
-  # 记录线：**只记录，不阻断 run**。矩阵覆盖两条我们承诺但不是承诺线的族。
+  # 记录线矩阵：逐族覆盖声明面的每一条腿。
   #
-  #   alpha      —— 宿主早已停发的那条旧线（高于我们的下限，但不再是任何承诺的一部分）。
-  #   旧 RC 族 —— **声明面里承诺的第二族**（有真实使用者停在那里，见决策记录；
-  #                 实测：没有任何 dist-tag 指向它，所以这里用**版本前缀**定位族
-  #                 （compat-swap 的线参数既收 dist-tag 也收版本前缀）。
+  #   alpha（较新族）—— `blocking: true`：在声明面里、必须必保 → job 红即 run 红。
+  #   旧族（版本前缀）—— `blocking: false`：只记录 job 级失败；但它们是承诺的一部分，
+  #                       红了同样要当回事（进跟踪 issue 的是 declaration 与 committed）。
   #
-  # 这两条红了不阻断 run（job 级 continue-on-error），但它们**必须真的跑** —— 承诺的那族是
-  # 对外承诺的一部分，不跑就等于假绿。alpha 红是常态（它不在声明面里）。
+  # 每条腿都**必须真的跑** —— 承诺的那族不跑就等于假绿。
   record:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: ${{ !matrix.blocking }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # 承诺线：`next` 现在也是声明面唯一的一族。
-          # 这条腿必须 `--only` 收窄：并集区间会被 npm 解析成「装匹配集里最高的那族」。
-          - line: next
-            only: '--only 0.2.2'
-          # alpha 不在声明面里（见文件头），所以它换不动 —— swap 会以「声明面里没有这一族」
-          # 明确报错停下。这本身就是一条信息：那条线已不在我们的承诺范围内。
+          # 较新族：alpha 线落在声明面的那一族。`--only` 收窄是必须的（并集会被解析成最高族，
+          # 但这里要测的正是这一族自己的装法）。版本前缀是机器输入，不抄进散文。
           - line: alpha
-            only: ''
-          # 2026-11-13：声明面收窄到只有一族（`next` 指向的那条），旧的两个前缀腿随之删除。
-          # 承诺几族就跑几族：加一族回来，要在同一次改动里同时加一条腿。
+            only: '--only 0.4.0'
+            blocking: true
+          # 旧族：声明面里更早的两族，用版本前缀定位（没有 dist-tag 指向它们）。
+          - line: 0.3.0
+            only: '--only 0.3.0'
+            blocking: false
+          - line: 0.2.2
+            only: '--only 0.2.2'
+            blocking: false
     name: record (${{ matrix.line }})
     steps:
       - uses: actions/checkout@v7
@@ -167,8 +156,10 @@ jobs:
       # 一棵换线前的 `pnpm-lock.yaml` 同样会挡住解析。清锁清树因此写进 `swap` 自己：
       # 本地复现与 CI 走同一条路径，不指望调用方记得。
       #
-      # 换包只替换**目标族**里的下限版本，其余族原样保留（声明面是两族并集，见脚本头部）；
+      # 换包只替换**目标族**里的下限版本，其余族原样保留（声明面是多族并集，见脚本头部）；
       # `engines.dsh` 与依赖段同进同退，否则 redlines 的「逐字相同」每周必红。
+      # 它只换 `@deepseek-ai/dsh-*` 与宿主本体；cordis / schemastery / loader 由 devDependencies
+      # 的单值钉住（见 package.json 与 test/redlines.test.ts 的例外说明），换族不改它们。
       #
       # 这一步同时完成「装」与「核对实装版本」（`swap` 内部先跑一次不带 frozen 的安装，再跑 verify）：
       # 分开写会留下「只跑了前半段」的口子，而安装失败时 node_modules 会停在旧版本上，
@@ -207,7 +198,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## DSH 兼容性 · 记录线 ${{ matrix.line }}（只记录）"
+            echo "## DSH 兼容性 · 记录线 ${{ matrix.line }}（blocking=${{ matrix.blocking }}）"
             echo ""
             echo "| 步骤 | 结果 |"
             echo "| --- | --- |"
@@ -218,11 +209,7 @@ jobs:
               echo "| 分流诊断（跳过 tsc 的类型面） | ${{ steps.diagnose.outcome }} |"
             fi
             echo ""
-            echo "**红了怎么办**：先确认这不是「本来就该红」。记录线有两种情况："
-            echo "  - **alpha**：它**不在**本仓声明面里（声明面是承诺族的并集），"
-            echo "    红了只说明旧线装不出新接缝，不构成缺陷。真要看的是 next job 与 declaration job。"
-            echo "  - **承诺的那族**：它是**声明面里承诺的一族**（有真实使用者停在那里），"
-            echo "    所以红了**要当回事** —— 那说明我们对外承诺的兼容性真的坏了，按下面的链修。"
+            echo "**红了怎么办**：blocking 的腿红了必须修；旧族腿只记录，但同属对外承诺。"
             echo ""
             echo "**若确实要查**（顺序不可颠倒）："
             echo ""
@@ -230,11 +217,11 @@ jobs:
             echo "   - **换包那一步或核对失败** → 树根本没换成，先解决安装问题再看别的（多半是上游包之间的 peer 冲突）。"
             echo "   - **类型面红** → 上游 API 签名变了。定位到具体包与符号，改调用点使其**新旧都能编译**"
             echo "     （2026-09-16 实测例子：agent/created 监听器显式 return undefined 即可同时满足"
-            echo "     alpha 线与 next 线）。两版不可兼得时说明下限必须抬高，那是 Q2 是 → **major，先问人类**。"
+            echo "     新旧两线）。两版不可兼得时说明下限必须抬高，那是 Q2 是 → **major，先问人类**。"
             echo "   - **全量测试红** → **行为差异**，最重。按 test/README.md 的分层定位："
             echo "     L3b/L6a（native-web-tools / client-bundle / dist）说明平台语义变了；L1/L2 红则先怀疑"
             echo "     换包装错了 —— 那几层对宿主版本不敏感。"
-            echo "2. 本地复现：clone 之后跑一遍 `node scripts/compat-swap.mjs swap ${{ matrix.line }}`（它自己改写声明面、清旧线残留、装、再核对）。"
+            echo "2. 本地复现：clone 之后跑一遍 `node scripts/compat-swap.mjs swap ${{ matrix.line }} ${{ matrix.only }}`（它自己改写声明面、清旧线残留、装、再核对）。"
             echo "3. 修 → 按 docs/PUBLISHING.md 定档 → 发版 → 等下一轮。"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -244,7 +231,7 @@ jobs:
         if: always()
         run: |
           if [ "${{ steps.verify.outcome }}" != "success" ] || [ "${{ steps.typecheck.outcome }}" != "success" ] || [ "${{ steps.suite.outcome }}" != "success" ]; then
-            echo "::error::${{ matrix.line }} 线漂移（换包=${{ steps.verify.outcome }}，类型面=${{ steps.typecheck.outcome }}，全量测试=${{ steps.suite.outcome }}）。这是**记录**不阻断 run；承诺的那族是对外承诺的一部分，它红要当回事。处理链见本次运行的 Summary。"
+            echo "::error::${{ matrix.line }} 线漂移（换包=${{ steps.verify.outcome }}，类型面=${{ steps.typecheck.outcome }}，全量测试=${{ steps.suite.outcome }}）。blocking=${{ matrix.blocking }}；处理链见本次运行的 Summary。"
             exit 1
           fi
 
@@ -274,7 +261,7 @@ jobs:
       # 一棵换线前的 `pnpm-lock.yaml` 同样会挡住解析。清锁清树因此写进 `swap` 自己：
       # 本地复现与 CI 走同一条路径，不指望调用方记得。
       #
-      # 换包只替换区间里的**下限版本**，运算符与上界原样保留 —— 声明面不会在 CI 里悄悄变形；
+      # 换包只替换目标族里的**下限版本**，运算符与上界原样保留 —— 声明面不会在 CI 里悄悄变形；
       # `engines.dsh` 与依赖段同进同退，否则 redlines 的「逐字相同」每周必红。
       #
       # 这一步同时完成「装」与「核对实装版本」（`swap` 内部先跑一次不带 frozen 的安装，再跑 verify）：
@@ -291,7 +278,7 @@ jobs:
       - name: Swap onto the next line, install, and confirm what got installed
         id: verify
         continue-on-error: true
-        run: node scripts/compat-swap.mjs swap next --only 0.2.2
+        run: node scripts/compat-swap.mjs swap next --only 0.3.0
 
       - name: Typecheck
         id: typecheck
@@ -353,8 +340,8 @@ jobs:
   # 失败可见：定时任务的失败邮件 GitHub 自带，但它只发给最后改过 cron 的人，**不能当作主通知**。
   # 这里把「哪条线、哪一步红」写进一个**固定标题**的跟踪 issue：已存在就追加评论，不刷屏。
   #
-  # 只收会红到使用者身上的两个 job：declaration（承诺还成不成立）与 next（代码能不能跑）。
-  # alpha 刻意不进：它已低于声明下限，红是**记录**不是告警（见文件头与 record job）。
+  # 只收会红到使用者身上的两个 job：declaration（承诺还成不成立）与 committed（承诺线能不能跑）。
+  # record 里旧族的腿刻意不进：它们只记录，红是信号不是告警（见文件头与 record job）。
   report:
     needs: [declaration, committed]
     if: failure()
@@ -384,18 +371,18 @@ jobs:
 
           | Job | What it watches | Result |
           | --- | --- | --- |
-          | declaration | the declared ranges vs the line the README points users at | ${DECLARATION} |
+          | declaration | the declared ranges vs the lines in TRACKED_LINES | ${DECLARATION} |
           | committed | the committed line: swap, typecheck, full suite | ${COMMITTED} |
 
           Run: ${RUN_URL}
 
-          Criterion: the declared ranges must cover the lines we tell users they can install. The declared
-          surface is a union of two prerelease families because npm only matches a prerelease candidate
-          when the range carries a prerelease comparator of the same major.minor.patch.
-          A red declaration means the declared ranges no longer reach the committed line (next); a red
-          committed means the code no longer compiles or behaves on the line users are told to install.
-          The record lines (alpha, which is outside the declared surface, and the older promised family,
-          located by version prefix) run without blocking the run and are not reported here.
+          Criterion: the declared ranges must cover the lines we promise. The declared surface is a union
+          of prerelease families because npm only matches a prerelease candidate when the range carries a
+          prerelease comparator of the same major.minor.patch. A red declaration means the declared ranges
+          no longer reach a tracked line; a red committed means the code no longer compiles or behaves on
+          the line users are told to install. The record matrix covers each family: the newer family's leg
+          is blocking and fails the run, while the older families are recorded without blocking the run
+          and are not reported here.
 
           Recovery: open the run summary, classify the failure, then widen the peer ranges, sync both READMEs,
           and ship a release - see docs/PUBLISHING.md, section "Compatibility" (兼容性). Close this issue once
