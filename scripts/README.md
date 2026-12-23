@@ -26,15 +26,16 @@
   2. **清掉换线前的残留**：`pnpm-lock.yaml` 与 `node_modules`。换线是**整棵树搬家** —— 旧锁记着旧线的解析、旧树装着旧线的包，拿着它们去装新声明的 manifest 会直接 ERESOLVE（2026-10-05 巡检的 `committed` 就是这么红的）。
   3. **一次不带 frozen 的安装**：固定带 `--ignore-scripts`（本包声明了 `prepare` = `pnpm run build`，不带它 install 会先 build，类型面一漂移 install 自己就挂，类型面与行为面再也分不开）；`--legacy-peer-deps` / `--force` 一律不用，理由见脚本头部注释（实测结论，不是推断）。
   4. **`verify` 核对实装版本**：先验 `engines.dsh`，再逐包断言 `node_modules` 里的版本就是目标线的版本。它自己有独立价值 —— `npm install` 会**假绿**（失败但树停在旧版本上，随后测试全绿）。
+  5. **伴随包随宿主改写**（只改 `devDependencies`，`peer` 不动）：拿到 `hostVersion` 后读 registry 上 `@deepseek-ai/dsh@<hostVersion>` 的 `dependencies`，dev 里非 `dsh-` 前缀的 `@deepseek-ai/*` 包只要宿主点名了同名包，就把 dev 区间改写成宿主给的那个区间（0.4 宿主给 `~4.2.2-alpha.3` / `~3.20.2-alpha.3` / `~1.2.2-alpha.3`，0.3 宿主给 `~4.2.1` / `~3.20.1` / `~1.2.1`，按宿主实际值）。否则旧族 swap 只换 `dsh-*` 会混装「旧族宿主包 + 新族伴随包」。
   **声明面是若干个族（`||`）的并集**，换版语义是「**保留旧族、只替换目标族**」：按「元组相同」定位要换的那一族，其余族原样留着。两个改族集合的开关：
   - `--drop <前缀>`：显式删掉一族（换线到新族、放弃旧族时用）。
   - `--only <前缀>`：**测某一族时把声明面临时收窄成只有那一族**。为什么必需 —— 并集区间对 npm 的含义是「这几族都合法」，它给每个包选的是**匹配集里最高**的那族（实测 2026-10-10：保留两族换到低族时装到的仍是最高族，`verify` 18 项全红）。收窄后的清单是一次性的，**不提交**（提交的那份始终是并集声明面 —— 那是给使用者的承诺）。
   线的参数既收 dist-tag 也收**版本前缀**（如某条旧 RC 族）—— 实测没有任何 dist-tag 指向某些族，此时用前缀定位「该前缀下最高的已发布版本」。
   为什么是「改写 package.json + 裸 `npm install`」而不是 `npm install <包>@<tag>`：后者会清空某个恰好没被点名的包的目录（实测 `dsh-client-locale` / `dsh-client-ui-primitives` 都中过），是假红；正路与全部实测理由见脚本头部注释。
 
-- `check-declaration.mjs`：**声明面判定**（与 [compat.yml](../.github/workflows/compat.yml) 的 `declaration` 作业同一实现，也是这件事**唯一**的实现 —— `compat-swap.mjs` 不再自带一份同名判定）。只读 `package.json`、再问 npm，断言「我们声明的区间还罩不罩得住**承诺线**」，并同时看 `engines.dsh` 与三个依赖段里的每一条。
-  承诺线是脚本里的 `TRACKED_LINE` 常量（当前 `next`）——为什么是它，见 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「兼容性」。入口：`pnpm run check:declaration`（要换一条线判就 `node scripts/check-declaration.mjs --line <tag>`）。
-  红了 = 声明面罩不住我们推荐用户装的那条线：要么放宽声明，要么抬下限（抬下限会动使用者面，档位按 PUBLISHING 的判定问题链走）。
+- `check-declaration.mjs`：**声明面判定**（与 [compat.yml](../.github/workflows/compat.yml) 的 `declaration` 作业同一实现，也是这件事**唯一**的实现 —— `compat-swap.mjs` 不再自带一份同名判定）。只读 `package.json`、再问 npm，断言「我们声明的区间还罩不罩得住 `TRACKED_LINES` 里的每一条目标线」，并同时看 `engines.dsh` 与三个依赖段里的每一条。
+  目标线写在脚本里的 `TRACKED_LINES`：dist-tag（`next` / `alpha` / `latest`，`kind: 'tag'`）或**版本前缀**（`kind: 'prefix'`，取该前缀下最高的已发布版本 —— 给没有 dist-tag 指向的旧族用）——为什么是它们，见 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「兼容性」。入口：`pnpm run check:declaration`（要换一条 dist-tag 判就 `node scripts/check-declaration.mjs --line <tag>`）。
+  红了 = 声明面罩不住某条目标线：要么放宽声明，要么抬下限（抬下限会动使用者面，档位按 PUBLISHING 的判定问题链走）。
   注意：声明下限**不等于**推荐线 —— 区间只要**罩得住**那条线就成立（区间形状见 [package.json](../package.json) 的 `engines.dsh`，具体宿主版本一律现查）。
 ## 变更影响路由
 
@@ -43,7 +44,7 @@
 - 改构建脚本 → 同步 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「构建链的两个事实」。
 - 改验收脚本 → 在真机 profile 上实跑一次（默认目标就是它），确认结论可复现；不进 `ci.yml`（花真实配额），但**发布闸**在 [release.yml](../.github/workflows/release.yml) 里跑一次，目标写 `.`（本次产物）。
 - 改守卫的判定口径 → 同步 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的 Q0 与判例库；改完用「纯文档区间」和「含源码区间」各喂一次 stdin，确认两个方向都对。
-- 改声明面判定（`TRACKED_LINE`、区间形状）→ 同步 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「兼容性」两节与两份 README 的前置版本（必同改）。
+- 改声明面判定（`TRACKED_LINES`、区间形状）→ 同步 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「兼容性」两节与两份 README 的前置版本（必同改）。
 - **改 `package.json` 的 `exports` / `files` / `description` / `icon`，或改 [locale/](../locale/) 的语言文件与包根 [icon.svg](../icon.svg) → 三处必须同批走**：① 包根 `locale/*.json` 两份（文案真源）与 `icon.svg`（图标真源）；② `package.json`（`files` 收录 `locale/*.json` 与 `icon.svg`、`exports` 暴露 `./locale/*.json` 与 `./package.json`、`description` 与 `locale/en.json` 的 `meta.description` 同内容、`icon` 声明留在清单目录内）；③ 回归 `pnpm run check:release` 与 `test/plugin-metadata.test.ts`（读同一份判定，含反向控制）。改了 `meta.title` 或图标还会挪动插件页上的显示名与外观 → 顺带走一次 [README.md](../README.md) / [README_en.md](../README_en.md) 的「配置」节与 [assets/AGENTS.md](../assets/AGENTS.md) 的判废项（**改图标 = 必须重截卡片图**）。
 - 改换包脚本的参与范围或判据 → 同步 [compat.yml](../.github/workflows/compat.yml) 的注释与 [docs/PUBLISHING.md](../docs/PUBLISHING.md) 的「兼容性」节；**声明面的判定只有一处实现**（`check-declaration.mjs`），别在换包脚本里再养一份；改完后用 `node scripts/compat-swap.mjs selftest`（[test/compat-swap.test.ts](../test/compat-swap.test.ts) 跑同一条）与 [test/redlines.test.ts](../test/redlines.test.ts) 的「声明面自洽」复核。
 

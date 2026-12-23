@@ -20,6 +20,74 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
+/**
+ * 最小 semver 区间展开（只支持本仓声明面用到的 `^x.y.z` / `~x.y.z` / 裸版本，可带预发布段），
+ * 用来判「dev 区间是否落在 peer 并集某一族的区间之内」。不引第三方 semver：
+ * 测试只跑在本仓已声明的依赖上，且这里要判的形状是固定的一小撮。
+ */
+type Semver = { parts: [number, number, number]; pre: (number | string)[] };
+
+function parseSemver(value: string): Semver {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(value.trim());
+  if (match === null) throw new Error(`不是能解析的版本号：${value}`);
+  const pre =
+    match[4] === undefined
+      ? []
+      : match[4].split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+  return { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre };
+}
+
+function compareSemver(a: Semver, b: Semver): number {
+  for (let i = 0; i < 3; i++) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i] ? -1 : 1;
+  }
+  if (a.pre.length === 0 && b.pre.length === 0) return 0;
+  if (a.pre.length === 0) return 1; // 正式版 > 预发布
+  if (b.pre.length === 0) return -1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    if (typeof x === 'number' && typeof y === 'number') return x < y ? -1 : 1;
+    if (typeof x === 'number') return -1; // 数字 < 字符串
+    if (typeof y === 'number') return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** 把一条族展开成 `[下限, 上限)`；上限为 `null` 表示无上界。认不出的形状抛错（不静默通过）。 */
+function expandRange(range: string): { low: Semver; high: Semver | null } {
+  const text = range.trim();
+  if (text.startsWith('^')) {
+    const low = parseSemver(text.slice(1));
+    const [major, minor, patch] = low.parts;
+    let high: [number, number, number];
+    if (major > 0) high = [major + 1, 0, 0];
+    else if (minor > 0) high = [0, minor + 1, 0];
+    else high = [0, 0, patch + 1];
+    return { low, high: { parts: high, pre: [] } };
+  }
+  if (text.startsWith('~')) {
+    const low = parseSemver(text.slice(1));
+    return { low, high: { parts: [low.parts[0], low.parts[1] + 1, 0], pre: [] } };
+  }
+  const exact = parseSemver(text);
+  return { low: exact, high: exact };
+}
+
+/** `inner` 的每个版本是否都属于 `outer`（区间包含）。只用于本仓的 ^ / ~ / 单值形状。 */
+function withinRange(inner: string, outer: string): boolean {
+  const a = expandRange(inner);
+  const b = expandRange(outer);
+  if (compareSemver(a.low, b.low) < 0) return false;
+  if (b.high === null) return true;
+  if (a.high === null) return false;
+  return compareSemver(a.high, b.high) <= 0;
+}
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packageJson = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -91,8 +159,41 @@ describe('红线 1：@deepseek-ai/* 绝不进入 dependencies', () => {
     const devs = packageJson.devDependencies ?? {};
     for (const [name, range] of Object.entries(peers)) {
       if (!name.startsWith('@deepseek-ai/')) continue;
-      expect(devs[name]).toBe(range);
+      if (name.startsWith('@deepseek-ai/dsh-')) {
+        // 宿主门那一族继续逐字相同：dev 装的就是声明面承诺的整条并集。
+        expect(devs[name]).toBe(range);
+        continue;
+      }
+      // 有意的例外（非 dsh- 的官方基础包，如 cordis / schemastery）：
+      // peer 是跨宿主线的兼容承诺（并集）；dev 是本仓验证的那条线（单值区间）。
+      // pnpm 对并集总选稳定版，写并集就装不到 0.4 所需的 alpha 线。
+      // 判据：dev 区间必须落在 peer 并集的**某一族**之内（被那一族满足）——
+      // 允许 compat 换族时 dev 跟着宿主 dependencies 切到旧族（见 scripts/compat-swap.mjs 的伴随包改写）；
+      // 不是放宽到不检查。字面相等只对 `@deepseek-ai/dsh-*` 要求。
+      const branches = range
+        .split('||')
+        .map((branch) => branch.trim())
+        .filter((branch) => branch !== '');
+      expect(branches.length, `${name} 的 peer 应是并集（跨宿主线的兼容承诺）`).toBeGreaterThan(1);
+      const dev = devs[name];
+      expect(typeof dev, `${name} 缺 devDependencies`).toBe('string');
+      if (typeof dev !== 'string') continue;
+      const satisfied = branches.filter((branch) => withinRange(dev, branch));
+      expect(
+        satisfied.length,
+        `${name} 的 dev=${dev} 不被 peer 并集（${range}）的任何一族满足`,
+      ).toBeGreaterThan(0);
     }
+  });
+
+  it('伴随包判据可被否证：dev 落在 peer 并集任何一族之外会红', () => {
+    // 正向：dev 属于 peer 并集的第一族（旧族）或最后一族（新族）都算满足。
+    expect(withinRange('~4.2.1', '^4.1.0')).toBe(true);
+    expect(withinRange('~4.2.2-alpha.3', '~4.2.2-alpha.3')).toBe(true);
+    // 反向控制：dev 超出两族之外的版本会红。
+    expect(withinRange('~5.0.0', '^4.1.0')).toBe(false);
+    expect(withinRange('~4.2.1', '~4.2.2-alpha.3')).toBe(false);
+    expect(withinRange('^4.0.0', '^4.1.0')).toBe(false);
   });
 });
 
@@ -111,8 +212,11 @@ describe('红线 1：@deepseek-ai/* 绝不进入 dependencies', () => {
  * 诚实」那条理由 —— 收窄的代价却是老宿主上的使用者**装不上新版**。于是保留旧族、把新族加进来：
  * `^0.2.2-rc.3 || ^0.3.0-rc.1`（宿主门两族都覆盖，`0.3.0` / `0.3.1` 通过、`0.4.0-rc.1` 拒）。
  * **这不是「单一下限」**：两族各有自己的下限与上界，逐字相同的是**整条并集字面量**本身。
+ *
+ * 2026-12-23 再加新族：宿主推出新族而本仓仍然**源码零改动**（类型面/全套测试在新族上实跑通过），
+ * 按「不破坏 → 保留旧族 + 加新族」的口径，声明面成为三族并集；逐字相同与族清单的判据不变。
  */
-const PROMISED_FAMILIES = ['^0.2.2-rc.3', '^0.3.0-rc.1'] as const;
+const PROMISED_FAMILIES = ['^0.2.2-rc.3', '^0.3.0-rc.1', '^0.4.0-alpha.1'] as const;
 
 describe('声明面自洽：全部 dsh 声明与 engines.dsh 逐字相同，且承诺的族与 PROMISED_FAMILIES 一致', () => {
   // 这条是**跨仓规则 7**（见根目录 AGENTS.md 的逐条裁定）。此前它写的是「下限不得低于」，

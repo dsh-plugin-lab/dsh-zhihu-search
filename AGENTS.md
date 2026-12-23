@@ -14,7 +14,8 @@
 - 对外可见行为变化，同一次改动内同步 [README.md](README.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 改根 [README.md](README.md) 必同改 [README_en.md](README_en.md)，冲突以中文为准
 - 「版本兼容」章节只讲分水岭与真源指针，**不抄会漂的宿主版本**；判据：`engines.dsh` 一旦落后于实际部署的宿主线（[compat.yml](.github/workflows/compat.yml) 的 declaration 作业转红即为信号），该章与两份 README 的「前置」必须同批复核
-- **声明面应当自洽**：`engines.dsh` 与全部 27 条 `@deepseek-ai/dsh-*` 声明（9 条 peer + 18 条 dev，去重后 18 个包）**逐字相同**（同形状、同区间）。两份声明矛盾说明抬地板时漏改了一处，而生效的是 `engines.dsh` 那份（宿主只按它判，声明缺席才回退 peer）。由 [test/redlines.test.ts](test/redlines.test.ts) 的「声明面自洽」一组断言钉住（判据 2026-10-10 从「下限不低于」收紧为「逐字相同」，因为上界也是声明的一半；同一批还把换版脚本曾经漏掉 `engines.dsh` 的缺口补上，理由见[决策记录](.agents/notes/2026-10-10-swap-must-move-engines-dsh.md)）。**声明面是若干个族（`||`）的并集**（要同时承诺两族，npm 的预发布语义下必须枚举成并集），换版语义随之是「保留旧族、只替换目标族」，巡检矩阵 = **声明面承诺哪些族就测哪些族**（承诺一族 = 声明面加一族 + [compat.yml](.github/workflows/compat.yml) 矩阵加一行；两族的理由与代价见[决策记录](.agents/notes/2026-10-10-two-families-declared.md)，换包脚本的族机制见[另一篇](.agents/notes/2026-10-10-swap-moves-family.md)）
+- **声明面应当自洽**：`engines.dsh` 与全部 `@deepseek-ai/dsh-*` 声明（peer + dev，逐条计数见 [package.json](package.json)）**逐字相同**（同形状、同区间）。两份声明矛盾说明抬地板时漏改了一处，而生效的是 `engines.dsh` 那份（宿主只按它判，声明缺席才回退 peer）。由 [test/redlines.test.ts](test/redlines.test.ts) 的「声明面自洽」一组断言钉住（判据 2026-10-10 从「下限不低于」收紧为「逐字相同」，因为上界也是声明的一半；同一批还把换版脚本曾经漏掉 `engines.dsh` 的缺口补上，理由见[决策记录](.agents/notes/2026-10-10-swap-must-move-engines-dsh.md)）。**声明面是若干个族（`||`）的并集**（要同时承诺多族，npm 的预发布语义下必须枚举成并集），换版语义随之是「保留旧族、只替换目标族」，巡检矩阵 = **声明面承诺哪些族就测哪些族**（承诺一族 = 声明面加一族 + [compat.yml](.github/workflows/compat.yml) 矩阵加一行；族与代价的取舍见[决策记录](.agents/notes/2026-10-10-two-families-declared.md)，换包脚本的族机制见[另一篇](.agents/notes/2026-10-10-swap-moves-family.md)）
+- **非 `dsh-` 的官方基础包的 peer/dev 有意不同**（`@deepseek-ai/cordis`、`@deepseek-ai/schemastery`）：peer 是跨宿主线的兼容承诺（并集，如 `^4.1.0 || ~4.2.2-alpha.3`），dev 是本仓验证的那条线（单值，如 `~4.2.2-alpha.3`）。pnpm 对并集总选稳定版，写并集就装不到 0.4 所需的 alpha 线。红线 `test/redlines.test.ts` 的「peer ↔ dev 一致」对 `@deepseek-ai/dsh-*` 保持逐字相同，对其余官方包断言「dev 区间被 peer 并集的某一族满足」（compat 的 `swap` 换到旧族时会把 dev 伴随包改写成宿主 `dependencies` 给的区间，peer 不动）。`cordis-plugin-loader` 只写在 dev（`~1.2.2-alpha.3`）。
 - **依赖写在 peer 还是 dev，判据是「我们与它的关系」，不是它住在哪一侧** —— 两类，缺一类就会出事：
   - **只做类型面（module augmentation）、我们只 `import type`** → 只写 `devDependencies`。现有两个：
     客户端的 `@deepseek-ai/dsh-client-ui-plugin-manager`（运行时关系由 `dsh.client.inject` 表达，peer 是重复声明）、
@@ -22,8 +23,8 @@
   - **我们消费它提供的服务（运行时真的要用）** → 必须 `peerDependencies`（外加同一区间的 `devDependencies`，红线钉着版本相等）：
     装载器得把它与我们装在同一棵树里，否则 `ctx.<服务>` 在运行期就是 undefined。
     `@deepseek-ai/dsh-client-ui-settings` 属于这一类 —— 它是宿主服务 **`configForms` 的提供方**
-    （宿主 `packages/client/ui-settings/src/client/config-form.ts:241` 的 `class ConfigForms extends Service`、
-    `:266` 的 `super(ctx, 'configForms')`，行号以当前检出为准），而卡片经 `ctx.configForms.get(<entry id>)` **属性访问**它。
+    （宿主 `packages/client/ui-settings/src/client/config-form.ts` 的 `class ConfigForms extends Service`、
+    `super(ctx, 'configForms')`，行号以当前检出为准），而卡片经 `ctx.configForms.get(<entry id>)` **属性访问**它。
     源码里连一行 `import` 都没有；它留在 `devDependencies` 只是为了让 `plugin-manager` 的 `.d.ts` 能解析 ——
     **那不构成「只能写 dev」的理由，两种关系同时成立就该两边都写。**
     **注意那三条例行断言**（[test/redlines.test.ts](test/redlines.test.ts) 的 `peer ↔ dev 版本一致`、上下文相关包名单、声明面自洽）
@@ -68,23 +69,19 @@
 - 真机验收：[scripts/acceptance.mjs](scripts/acceptance.mjs) 覆盖扩池 / 输出对称 / www 归一化 + 宿主 schema 校验 + 渲染文本；升级 + host 重启后在 profile 安装副本上跑通，工具面同参数复验一致
 - 发版守卫：只有文档 / 工具脚本改动的区间在 `pnpm install --frozen-lockfile --config.node-linker=hoisted` 之前被拦下（后续步骤全 skipped，npm 侧零动作）；含 `src/` 的区间正常放行
 - 诚实渲染：到顶必说 / 来源构成分流 / 空态首句条件限定由 [test/presentation.test.ts](test/presentation.test.ts) 固化；`count` 回满上限不额外提示（刻意防噪音）
-- 宿主兼容性：由 [compat.yml](.github/workflows/compat.yml) 每周对 `next`（承诺线）与 `alpha`（**已低于声明下限，只记录**）换包，跑的是现有套件、不写新测试；结论与处理链归 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。这里只留定性结论：**类型面会先于行为面动**，所以「测试全绿」不能当作「兼容」的结论。**2026-09-24 承诺线迁到 `next`；2026-10-10 下限跟着抬到 RC 线起点**（此前下界停在 alpha 线那一段上，在 npm 的预发布语义下**永远罩不住** `next` 上的版本 —— 元组对不上，正是 issue #2 的 `declaration` 那条红）。具体值一律现查 `npm view @deepseek-ai/dsh dist-tags`，区间形状查 [package.json](package.json) 的 `engines.dsh`；理由是[决策记录](.agents/notes/2026-10-10-declaration-floor-to-rc-line.md)
+- 宿主兼容性：由 [compat.yml](.github/workflows/compat.yml) 按声明面承诺的每一族换包实跑现有套件（矩阵即真源，target 线与 blocking 见该文件），跑的是现有套件、不写新测试；结论与处理链归 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。这里只留定性结论：**类型面会先于行为面动**，所以「测试全绿」不能当作「兼容」的结论。具体 tag 指向的版本一律现查 `npm view @deepseek-ai/dsh dist-tags`，区间形状查 [package.json](package.json) 的 `engines.dsh`；历史沿革与理由是[决策记录](.agents/notes/2026-10-10-declaration-floor-to-rc-line.md)
 - 明文迁徙：**真机跑通**（2026-09-16）—— 装入 1.6.2 + 重启 host 后，`settings.yaml` 的 `zhihu-search:` 段只剩 `disableNativeWebSearch`，值（40 位十六进制、与原明文逐字一致）落进 `.credentials.yaml` 的 `refs`，两个文件同一秒被改写。此前在 `lib/` 产物 + 真实 provider + 本机 `settings.yaml` **副本**上也跑通过（段内清理、其他 section 与注释原样保留、第二次运行是空操作）。
   **2026-09-22 起范围收窄**：设置文档那一层随这次接缝换代（2026-09-22）一起没了（宿主按 section 名导入且只映射三个官方 section，我们那段到不了插件），迁徙只剩**组合配置**一条来源，`purge` 通道退场。上面那条真机结论仍然真实，但它描述的是接缝换代之前的宿主
 
 ## 待办
 
-- **卡片图已随 2026-09-22 那批改动重截完毕**（配置入口回到 bundle 详情页内联、显示名与描述改读 `locale`、
-  左上角图标换成 [icon.svg](icon.svg) 的「鲸鱼 + 知」同色双拼 —— 三处都在新图里）。
-  **下一次动渲染面时按判据重来**：改 `locale` 的文案、改 [icon.svg](icon.svg)、或改卡片的 JSX / 样式 / 可见状态
+- **下一次动渲染面时按判据重截卡片图**：改 `locale` 的文案、改 [icon.svg](icon.svg)、或改卡片的 JSX / 样式 / 可见状态
   都要**同批重截**两张（中英各一），判废项与拍摄路径见 [assets/AGENTS.md](assets/AGENTS.md) 与 [assets/README.md](assets/README.md)
 - 清理旧明文通道：等使用者跨过当前版本后，删 `Config.accessSecret` 与 [src/migrate.ts](src/migrate.ts)（**必须一起删**，理由见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的「`accessSecret` 为什么仍留在 schema 里」）。2026-09-22 起它服务的只剩**组合配置**一条来源
-- **真机验收未做**：迁移后的卡片只有在「插件装回 profile + 宿主重启」之后才谈得上验收，装回由主 agent 收尾统一做；验收口径见 [scripts/README.md](scripts/README.md) 与 [docs/PUBLISHING.md](docs/PUBLISHING.md)
-- **npm 上已发布版本的头图**：已核结清 —— `latest` 现为 2.0.0（现查 `npm view dsh-zhihu-search dist-tags`），那一页按 HEAD 的 README 渲染、图指 `assets/banner.svg`（现存文件），**不再断**。更早版本（v1.6.3 及以前）的页面文字发布时已定死、仍指被删的 `cover.svg`；**裁定：不为几个历史页面把 `cover.svg` 补回仓库**（那等于让一个没人引用的文件常驻），要真有人被误导再谈。
 - **文档校验脚本还没落进本仓**：AGENTS 的「能落成校验的不写散文」这条目前对文档是空的（链接与行尾没有执行体）。容器仓 `dsh-plugins/scripts/check-links.py` 是本机可用的实现，收进来时要顺带回答「CI 跑不跑它」（`ci.yml` 现在没有 docs 步骤）
-- **`prepare` 与 `dsh-ds-balance` 相反，本仓零解释**：本仓 `package.json` 声明 `"prepare": "pnpm run build"`，而 DSB 明文「本仓**不**声明 `prepare` —— 声明了 CI 的 `pnpm install --frozen-lockfile --config.node-linker=hoisted` 会先产出 `lib/`，`artifacts.test.ts` 那种『干净检出』判据就永远绿不到点上（那边踩过，见其决策记录）」。两仓同源，一个声明一个刻意不声明。**要么删掉本仓的 `prepare`，要么写清本仓为什么例外**（例如 profile 用 `link:` 挂载时依赖它保证产物新鲜）—— 属跨仓取舍，未裁
+- **`prepare` 与 `dsh-ds-balance` 相反，本仓零解释**：本仓 `package.json` 声明 `"prepare": "pnpm run build"`，而 DSB 明文「本仓**不**声明 `prepare` —— 声明了 CI 的 `pnpm install --frozen-lockfile --config.node-linker=hoisted` 会先产出 `lib/`，`artifacts.test.ts` 那种『干净检出』判据就永远绿不到点上（那边踩过，见其决策记录）」。两仓同源，一个声明一个刻意不声明。**要么删掉本仓的 `prepare`，要么写清本仓为什么例外**（例如 profile 用 `link:` 挂载时依赖它保证产物新鲜）—— 属跨仓取舍，未裁（跨仓取舍归工作区 `.coord` / 跨仓台账，不在本仓待办里定）
 
-- **宿主推出新族（新的 major.minor.patch 预发布）时的处置**：声明面是并集，**不会自动罩住**新族。要不要加承诺是人工决定 —— 加则**手动**两处（[package.json](package.json) 的 `engines.dsh` 与 27 条声明加一族；[compat.yml](.github/workflows/compat.yml) 的测试矩阵加一行），之后 CI 自动跑；不加则那一族不在承诺内、也不测。判据与代价见[决策记录](.agents/notes/2026-10-10-two-families-declared.md)
+- **宿主推出新族（新的 major.minor.patch 预发布）时的处置**：声明面是并集，**不会自动罩住**新族。要不要加承诺是人工决定 —— 加则**手动**两处（[package.json](package.json) 的 `engines.dsh` 与全部 `@deepseek-ai/dsh-*` 声明加一族；[compat.yml](.github/workflows/compat.yml) 的测试矩阵加一行），之后 CI 自动跑；不加则那一族不在承诺内、也不测。判据与代价见[决策记录](.agents/notes/2026-10-10-two-families-declared.md)
 
 ## 活跃坑（工具链与 DSH 平台）
 
@@ -121,7 +118,7 @@
 - **告警可能到不了终端**：v1.6.x 的每一处失败都 `warn` 过，维护者终端里一条都没有。判断故障别只看日志，先看文件状态与工具报错。
 - **redact 是 schema 驱动的**：`redactSecrets` 只剥 schema 里带 `role('secret')` 的字段。把一个「代码已经不读」的密钥字段从 schema 里删掉，redact 会同时停止保护它，而功能测试全绿。接缝换代后下行的配置描述**只投影 volatile 字段**，所以非 volatile 的密钥字段已经不在这条线路上（本仓的 `accessSecret` 就是如此）—— 但这层保护对**任何新加的密钥字段**仍然靠角色声明，删字段前先读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的「密钥解析契约」。
 - **挂载方式**：只用官方 CLI `dsh plugin --profile web add <path>`（它会顺带 reconcile `dsh.profile.bundles`），不要手改 `cordis.patch.yml`。
-- **DSH 的 dist-tag 语义各不相同，`latest` 是陷阱**：**`next` = 当前承诺线**（2026-09-24 起；声明面落在它上面），`alpha` = 已低于我们声明下限的旧线（只作记录），`latest` **不可用** —— 多数 `@deepseek-ai/dsh-*` 上它指向很早的版本，具体值一律现查（`npm view @deepseek-ai/dsh dist-tags`）。装宿主必须点名线；锚点语义与红了怎么办见 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。
+- **DSH 的 dist-tag 语义各不相同，`latest` 是陷阱**：**`next` = 当前承诺线**（README 让使用者按它装），较新族的线是 `alpha`（**在声明面里**），`latest` **不可用** —— 多数 `@deepseek-ai/dsh-*` 上它指向很早的版本，具体值一律现查（`npm view @deepseek-ai/dsh dist-tags`）。装宿主必须点名线；锚点语义与红了怎么办见 [docs/PUBLISHING.md](docs/PUBLISHING.md) 的「兼容性」。
 - **发版的两档预发布不是同义词，选错要赔一个版本号**：`prerelease` 在**同一条 `X.Y.Z` 线**上把预发布计数 +1，`premajor` **开新线**。从 `2.0.0-alpha.0` 跑 `premajor` 得到的是 **`3.0.0-alpha.0`**（semver 见 prerelease 不是 `[0]` 就给 major 加一），而 npm 上的版本号**不可覆盖**。本仓踩过一次：初版提案正是「先人工 bump 到 alpha.1 再跑 premajor」，被 Lead 用同一张实测表推翻 —— **别拿文档推断 semver，量一次**（`npm version <tier> --preid=alpha --no-git-tag-version` 在临时目录里跑）。另：**2026-09-22 起本仓改成版本驱动** —— workflow **不 bump**，bump 是发布前的本地一步（先 bump → 提交 → 再截图 → 最后发布），所以现在这句话反过来成立：**本地 bump 才是正路**。全套判据与实测输出见[决策记录](.agents/notes/2026-09-22-release-tiers-and-dist-tags.md)与[版本驱动那条](.agents/notes/2026-09-22-version-driven-release.md)。
 - **接缝缺席是静默的，缺法有三种、各踩过一次**：
   - 宿主早于接缝换代时，客户端 `inject` 里的 `settingsScope` 让整个 `apply` 不执行（**声明一个已删服务 = 激活门禁不过**，用户只看到 pending）；
