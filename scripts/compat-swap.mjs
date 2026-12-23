@@ -78,8 +78,16 @@
  * ## 谁参与换包
  *
  * 只有 `@deepseek-ai/dsh-*`（外加单独处理的宿主本体 `@deepseek-ai/dsh`）。
- * `@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 除外：它们的 `next` 比 latest 还旧，套 tag
- * 会把它们降级到声明范围之外。
+ * `@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 这类**伴随包**不走族替换 ——
+ * `next` tag 上它们的版本比 latest 还旧，套 tag 会把它们降级到声明范围之外。
+ *
+ * **伴随包按宿主 dependencies 改写 `devDependencies`**（只改 dev，peer 不动）：dev 里的伴随包
+ * 是本仓验证的那条线的单值，旧族 swap 只换 `dsh-*` 会混装「旧族宿主包 + 新族伴随包」
+ * （例如 0.3 宿主包配 0.4 的 cordis，缺 `normalizeServiceName` 之类）。所以 swap 拿到
+ * `hostVersion` 后，读 registry 上 `@deepseek-ai/dsh@<hostVersion>` 的 `dependencies`：
+ * `devDependencies` 里非 `dsh-` 前缀的 `@deepseek-ai/*` 包，只要宿主 dependencies 点名了同名包，
+ * 就把 dev 区间改写成宿主给的那个区间（按宿主实际值，不写死）。
+ * peer 仍是跨宿主线的兼容承诺（并集），宿主没点名的包（如 pi-ai）不动。
  *
  * 某个包在目标线上没有版本时：出现在 `peerDependencies` → **失败**；只在 `devDependencies` →
  * 告警并跳过。
@@ -279,6 +287,63 @@ function keepOnlyFamily(families, prefix) {
 
 const tagsCache = new Map();
 const versionsCache = new Map();
+const companionCache = new Map();
+
+/**
+ * 读宿主本体某个版本的 `dependencies` 里点名的**伴随包**（非 `dsh-` 的 `@deepseek-ai/*`）。
+ *
+ * 例如 0.4 线宿主点名 `@deepseek-ai/cordis: ~4.2.2-alpha.3`、`@deepseek-ai/schemastery:
+ * ~3.20.2-alpha.3`、`@deepseek-ai/cordis-plugin-loader: ~1.2.2-alpha.3`；0.3 线点名它们各自的
+ * 稳定线。区间从宿主清单里读，不在脚本里写死任何版本号。
+ *
+ * @param {string} hostVersion - 宿主本体版本（如 `0.4.0-alpha.1`）。
+ * @returns {Promise<Record<string, string>>} 伴随包名到宿主给的区间。
+ */
+async function hostCompanionRanges(hostVersion) {
+  if (companionCache.has(hostVersion)) return companionCache.get(hostVersion);
+  const response = await fetch(
+    REGISTRY + encodeURIComponent(HOST_PACKAGE) + '/' + encodeURIComponent(hostVersion),
+    { headers: { accept: 'application/json' } },
+  );
+  if (!response.ok) {
+    throw new Error('registry 查 ' + HOST_PACKAGE + '@' + hostVersion + ' 回了 ' + response.status);
+  }
+  const body = await response.json();
+  const ranges = {};
+  for (const [name, range] of Object.entries(body.dependencies ?? {})) {
+    if (typeof range !== 'string') continue;
+    if (!name.startsWith('@deepseek-ai/') || name.startsWith(SWAP_PREFIX)) continue;
+    ranges[name] = range;
+  }
+  companionCache.set(hostVersion, ranges);
+  return ranges;
+}
+
+/**
+ * 把 `devDependencies` 里伴随包的区间改写成宿主 dependencies 给的区间。
+ *
+ * 只动 devDependencies 里非 `dsh-` 前缀的 `@deepseek-ai/*`；peer 不动（并集是兼容承诺），
+ * 宿主没点名的包不动（例如 `@earendil-works/pi-ai`）。抽成纯函数是为了 selftest 能离线执行。
+ *
+ * @param {Record<string, any>} manifest - 待改写的 package.json（就地修改）。
+ * @param {Record<string, string> | undefined} companionRanges - 宿主 dependencies 里的伴随包区间。
+ * @returns {number} 实际改写的处数。
+ */
+function applyCompanions(manifest, companionRanges) {
+  let touched = 0;
+  const dev = manifest.devDependencies;
+  if (!dev || !companionRanges) return 0;
+  for (const [name, range] of Object.entries(companionRanges)) {
+    if (!name.startsWith('@deepseek-ai/') || name.startsWith(SWAP_PREFIX)) continue;
+    if (!(name in dev) || dev[name] === range) continue;
+    console.log(
+      'devDependencies：' + name + ' ' + dev[name] + ' → ' + range + '（随宿主 dependencies）',
+    );
+    dev[name] = range;
+    touched += 1;
+  }
+  return touched;
+}
 
 /**
  * 从 registry 读一个包的 dist-tags。
@@ -414,10 +479,11 @@ function parseArgs(argv) {
  * @param {string} hostVersion - 宿主本体在目标线上的版本；用于换 `engines.dsh`。
  * @param {string} [dropPrefix] - 要显式删掉的族前缀（`--drop`）。
  * @param {string} [onlyPrefix] - 要**只保留**的族前缀（`--only`，测低族时临时收窄）。
+ * @param {Record<string, string>} [companionRanges] - 宿主 dependencies 给的伴随包区间（只改 dev）。
  * @returns {number} 实际改写的处数（0 = 已经是目标线）。
  * @throws manifest 没有声明 `engines.dsh`、或某个包声明面里没有目标族时抛出。
  */
-function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix) {
+function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix, companionRanges) {
   let touched = 0;
 
   /**
@@ -485,6 +551,9 @@ function applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix) {
     manifest.engines.dsh = host.next;
     touched += 1;
   }
+
+  // 伴随包：dev 跟着宿主 dependencies 走（理由见函数注释与文件头「谁参与换包」）。
+  touched += applyCompanions(manifest, companionRanges);
   return touched;
 }
 
@@ -581,7 +650,8 @@ async function swap(line, dropPrefix, onlyPrefix) {
     );
   }
 
-  const touched = applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix);
+  const companionRanges = await hostCompanionRanges(hostVersion);
+  const touched = applyPlan(manifest, plan, hostVersion, dropPrefix, onlyPrefix, companionRanges);
   if (touched === 0) {
     console.log('已经是 ' + line + ' 的版本，package.json 未改动。');
   } else {

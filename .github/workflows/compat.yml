@@ -158,8 +158,9 @@ jobs:
       #
       # 换包只替换**目标族**里的下限版本，其余族原样保留（声明面是多族并集，见脚本头部）；
       # `engines.dsh` 与依赖段同进同退，否则 redlines 的「逐字相同」每周必红。
-      # 它只换 `@deepseek-ai/dsh-*` 与宿主本体；cordis / schemastery / loader 由 devDependencies
-      # 的单值钉住（见 package.json 与 test/redlines.test.ts 的例外说明），换族不改它们。
+      # 它只换 `@deepseek-ai/dsh-*` 与宿主本体；dev 里的伴随包（cordis / schemastery /
+      # cordis-plugin-loader，非 `dsh-` 前缀的 `@deepseek-ai/*`）由 swap 按宿主 dependencies 的
+      # 区间同步改写（peer 不动），否则旧族腿会混装「旧族宿主包 + 新族伴随包」。
       #
       # 这一步同时完成「装」与「核对实装版本」（`swap` 内部先跑一次不带 frozen 的安装，再跑 verify）：
       # 分开写会留下「只跑了前半段」的口子，而安装失败时 node_modules 会停在旧版本上，
